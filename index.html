@@ -1,0 +1,1220 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>LocalSkyMap · 本地光害星圖</title>
+  <meta name="description" content="專為 iPhone 設計嘅離線本地星圖 PWA：根據 GPS 位置與 Bortle 光害等級，結合大氣消光與月光物理，呈現肉眼真正可見嘅星空。" />
+
+  <!-- iPhone PWA & Fullscreen Meta -->
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="本地星圖" />
+  <meta name="theme-color" content="#040711" id="meta-theme-color" />
+
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="apple-touch-icon" href="./assets/icon-192.png" />
+  <link rel="icon" type="image/png" href="./assets/icon-192.png" />
+  <link rel="stylesheet" href="./css/style.css" />
+</head>
+<body class="pro-locked" data-night-vision="false">
+  <!-- AR Rear Camera Live Video Layer (behind transparent Canvas) -->
+  <video id="ar-camera-video" class="ar-video hidden" autoplay playsinline muted></video>
+
+  <!-- Fullscreen Sky Canvas -->
+  <canvas id="sky-canvas" aria-label="本地星圖畫布"></canvas>
+
+  <!-- Floating Long-Press Azimuth / Altitude Probe Callout -->
+  <div id="probe-callout" class="probe-callout hidden" data-pro-only role="status" aria-live="polite">
+    <div class="probe-header">
+      <span id="probe-mode-tag" class="probe-tag">座標探測</span>
+      <button id="btn-probe-close" class="probe-close" type="button" aria-label="清除探測點">✕</button>
+    </div>
+    <div class="probe-row">
+      <span class="probe-lbl">方位角</span>
+      <strong id="probe-az-val">--</strong>
+    </div>
+    <div class="probe-row">
+      <span class="probe-lbl">仰角</span>
+      <strong id="probe-alt-val">--</strong>
+    </div>
+    <div class="probe-row">
+      <span class="probe-lbl">該處極限</span>
+      <strong id="probe-nelm-val">--</strong>
+    </div>
+  </div>
+
+  <!-- Loading Overlay -->
+  <div id="loading-overlay" class="loading-overlay">
+    <div class="loading-spinner"></div>
+    <p class="loading-text">正在載入 13,000+ 顆恆星與星座星表…</p>
+  </div>
+
+  <!-- Top HUD Bar -->
+  <header class="hud-top">
+    <div class="hud-top-row">
+      <button id="btn-location" class="hud-pill hud-location" type="button" aria-label="選擇地點">
+        <span class="pill-icon" aria-hidden="true">◎</span>
+        <span id="hud-location-name" class="pill-title">萬宜水庫東壩</span>
+        <span class="pill-caret" aria-hidden="true">▾</span>
+      </button>
+      <button id="btn-search" class="hud-pill hud-search-btn" data-pro-only type="button" aria-label="搜尋星體與天體">
+        <span aria-hidden="true">🔍</span>
+        <span>搜尋</span>
+      </button>
+      <button id="btn-guides" class="hud-pill hud-search-btn" data-pro-only type="button" aria-label="開啟肉眼與雙筒尋星指南">
+        <span aria-hidden="true">🧭</span>
+        <span>尋星</span>
+      </button>
+    </div>
+
+    <div class="hud-stats-group" data-pro-only>
+      <div id="hud-bortle-pill" class="hud-pill hud-stats">
+        <span id="hud-bortle-badge" class="bortle-dot">B4</span>
+        <span id="hud-nelm-text">極限 6.3 等</span>
+        <span class="hud-sep">·</span>
+        <span id="hud-star-count">-- 星</span>
+      </div>
+      <div id="hud-phase-pill" class="hud-pill hud-phase">天文全黑</div>
+      <button id="hud-moon-pill" class="hud-pill hud-moon" type="button" aria-label="開啟月相與高清月面地圖">
+        <span id="hud-moon-emoji" aria-hidden="true">🌔</span>
+        <span id="hud-moon-pct">--%</span>
+      </button>
+      <button id="hud-weather-pill" class="hud-pill hud-weather" type="button" aria-label="查看實時觀星天氣與今晚預報">
+        <span id="hud-weather-icon" aria-hidden="true">☁</span>
+        <span id="hud-weather-text">天氣</span>
+      </button>
+    </div>
+
+    <!-- Unified Non-Overlapping Top Floating Banners Stack (auto-flows below HUD rows, clears right FAB stack) -->
+    <div id="hud-banners-stack" class="hud-banners-stack" data-pro-only>
+      <!-- Live Sky Pointing Readout (visible only in Live Mode) -->
+      <div id="live-readout" class="live-readout hidden">
+        <span id="live-pointing-text">南 180° · 仰角 35°</span>
+        <span id="live-sensor-badge" class="sensor-badge">陀螺儀待命</span>
+      </div>
+
+      <!-- Compact Locked Target Bar -->
+      <div id="locked-target-bar" class="locked-bar hidden" role="status">
+        <div class="locked-info">
+          <strong id="locked-title">🎯 心宿二 Antares</strong>
+          <span id="locked-sub">東南 142° · 仰角 +24° · 肉眼可見</span>
+        </div>
+        <div class="locked-actions">
+          <button id="btn-locked-track" class="chip-btn" type="button">📌 置中</button>
+          <button id="btn-locked-moon" class="chip-btn accent hidden" type="button">🌕 月面圖</button>
+          <button id="btn-locked-jupiter" class="chip-btn accent hidden" type="button">🪐 木星衛星</button>
+          <button id="btn-locked-iau" class="chip-btn accent" type="button">🗺 IAU圖</button>
+          <button id="btn-locked-detail" class="chip-btn" type="button">詳情</button>
+          <button id="btn-locked-clear" class="banner-close" type="button" aria-label="取消鎖定目標">✕</button>
+        </div>
+      </div>
+
+      <!-- Calendar Event Time-Jump Floating Bar (Return to Now / Hide Meteor Radiants) -->
+      <div id="calendar-event-bar" class="calev-bar hidden" role="status">
+        <div class="calev-info">
+          <strong id="calev-title">🌠 小熊座流星雨極大期</strong>
+          <span id="calev-sub">已切換星圖預覽時刻</span>
+        </div>
+        <div class="calev-actions">
+          <button id="btn-calev-hide-meteor" class="chip-btn hidden" type="button">✕ 隱藏輻射點</button>
+          <button id="btn-calev-now" class="chip-btn accent" type="button">↩ 返回現在</button>
+          <button id="btn-calev-close" class="banner-close" type="button" aria-label="關閉天象提示條">✕</button>
+        </div>
+      </div>
+
+      <!-- Compact Dual Sky-Culture Comparison Pill -->
+      <div id="compare-bar" class="compare-bar hidden" role="status">
+        <div class="compare-legend">
+          <span class="cmp-dot pri"></span>
+          <strong id="compare-pri-name">西方 IAU</strong>
+          <span class="cmp-vs">×</span>
+          <span class="cmp-dot cmp"></span>
+          <strong id="compare-sec-name">中國傳統</strong>
+        </div>
+        <div class="compare-actions">
+          <button id="btn-compare-swap" class="chip-btn" type="button" title="互換主星圖與對比星圖">⇄ 互換</button>
+          <button id="btn-compare-close" class="banner-close" type="button" aria-label="關閉雙星圖對比">✕</button>
+        </div>
+      </div>
+
+      <!-- Daytime / Toast Hint Banner -->
+      <div id="sky-banner" class="sky-banner hidden" role="status">
+        <span id="sky-banner-text">現為日間，切換至今晚預覽完整星空？</span>
+        <button id="sky-banner-action" class="banner-btn" type="button">今晚入黑</button>
+        <button id="sky-banner-close" class="banner-close" type="button" aria-label="關閉提示">✕</button>
+      </div>
+
+      <!-- AR Guided Reference-Point Lock Banner -->
+      <div id="ref-lock-banner" class="ref-lock-banner hidden" role="status">
+        <div class="ref-lock-info">
+          <strong id="ref-lock-title">對準「大帽山」並按鎖定</strong>
+          <span id="ref-lock-sub">方位 西北 302.1° · 估算仰角 +4.2°</span>
+        </div>
+        <div class="ref-lock-actions">
+          <label class="ref-alt-check">
+            <input id="chk-ref-alt" type="checkbox" />
+            <span>含仰角</span>
+          </label>
+          <button id="btn-ref-confirm" class="banner-btn" type="button">✓ 鎖定對齊</button>
+          <button id="btn-ref-cancel" class="banner-close" type="button" aria-label="取消參考點鎖定">✕</button>
+        </div>
+      </div>
+
+      <!-- Active Star-Hopping Step-by-Step Guidance Bar -->
+      <div id="starhop-bar" class="starhop-bar hidden" role="status">
+        <div class="starhop-head">
+          <strong id="starhop-title">🧭 北斗指極搵北極星</strong>
+          <button id="btn-starhop-close" class="banner-close" type="button" aria-label="結束尋星引導">✕</button>
+        </div>
+        <div id="starhop-step-text" class="starhop-step-text">--</div>
+        <div class="starhop-actions">
+          <button id="btn-starhop-prev" class="chip-btn" type="button">◀ 上一步</button>
+          <button id="btn-starhop-next" class="chip-btn accent" type="button">下一步 ▶</button>
+          <button id="btn-starhop-lock" class="chip-btn accent" type="button">🎯 鎖定終點</button>
+          <button id="btn-starhop-iau" class="chip-btn" type="button">🗺 IAU圖</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Right Floating Action Stack -->
+  <aside class="fab-stack" aria-label="快捷控制">
+    <button id="btn-mode" class="fab-btn" data-pro-only type="button" title="切換 2D 星盤／實時指天模式">
+      <span class="fab-icon" id="fab-mode-icon">🧭</span>
+      <span class="fab-label" id="fab-mode-label">指天</span>
+    </button>
+    <button id="btn-ar" class="fab-btn" data-pro-only type="button" title="開啟或關閉 AR 相機實景對比">
+      <span class="fab-icon">📷</span>
+      <span class="fab-label">AR</span>
+    </button>
+    <button id="btn-binoc" class="fab-btn" data-pro-only type="button" title="開啟或關閉雙筒望遠鏡視覺模擬">
+      <span class="fab-icon">🔭</span>
+      <span class="fab-label">雙筒</span>
+    </button>
+    <button id="btn-night-vision" class="fab-btn" data-pro-only type="button" title="紅光夜視模式">
+      <span class="fab-icon">👁</span>
+      <span class="fab-label">夜視</span>
+    </button>
+    <button id="btn-layers" class="fab-btn" data-pro-only type="button" title="顯示圖層與語言設定">
+      <span class="fab-icon">☰</span>
+      <span class="fab-label">圖層</span>
+    </button>
+    <button id="btn-recenter" class="fab-btn" type="button" title="重置方向與縮放">
+      <span class="fab-icon">⌖</span>
+      <span class="fab-label">歸北</span>
+    </button>
+    <button id="btn-notes" class="fab-btn fab-notes" type="button" title="觀星筆記">
+      <span class="fab-icon">📝</span>
+      <span class="fab-label">筆記</span>
+    </button>
+  </aside>
+
+  <!-- Bottom Collapsible Control Dock -->
+  <section id="bottom-dock" class="bottom-dock" data-pro-only aria-label="光害與時間控制">
+    <div class="dock-header">
+      <div class="dock-tabs" role="tablist">
+        <button class="dock-tab active" data-tab="bortle" role="tab" aria-selected="true" type="button">
+          光害
+        </button>
+        <button class="dock-tab" data-tab="time" role="tab" aria-selected="false" type="button">
+          時間軸
+        </button>
+        <button class="dock-tab" data-tab="binoc" id="tab-binoc" role="tab" aria-selected="false" type="button">
+          雙筒
+        </button>
+        <button class="dock-tab" data-tab="ar" id="tab-ar" role="tab" aria-selected="false" type="button">
+          AR
+        </button>
+      </div>
+      <div class="dock-header-right">
+        <span id="dock-time-mini" class="dock-mini-time">現在</span>
+        <button id="btn-dock-collapse" class="icon-btn" type="button" aria-label="摺疊或展開控制面板">⌄</button>
+      </div>
+    </div>
+
+    <div id="dock-body" class="dock-body">
+      <!-- Tab 1: Bortle & Physics Control -->
+      <div id="panel-bortle" class="dock-panel active">
+        <div class="bortle-row-top">
+          <div class="bortle-title-wrap">
+            <strong id="bortle-class-title">Bortle 4 · 郊區過渡</strong>
+            <span id="bortle-sqm-label" class="muted-tag">SQM 20.8</span>
+          </div>
+          <button id="btn-bortle-auto" class="chip-btn" type="button">自動估算</button>
+        </div>
+
+        <div class="slider-wrap">
+          <span class="slider-end">1 暗空</span>
+          <input id="slider-bortle" type="range" min="1" max="9" step="0.5" value="4" aria-label="Bortle 光害等級" />
+          <span class="slider-end">9 市心</span>
+        </div>
+
+        <p id="bortle-desc" class="bortle-desc">如西貢萬宜東壩或鶴咀；低空可見城市光害穹頂，高空銀河仍清晰可見。</p>
+
+        <div class="physics-toggles">
+          <button id="toggle-realistic" class="toggle-chip active" type="button">真實物理模式</button>
+          <button id="toggle-atm" class="toggle-chip active" type="button">大氣消光</button>
+          <button id="toggle-moonsun" class="toggle-chip active" type="button">月光／日光</button>
+          <button id="toggle-haze-effect" class="toggle-chip" type="button">煙霞消光</button>
+          <button id="toggle-cloud-effect" class="toggle-chip" type="button">雲層遮蔽</button>
+        </div>
+      </div>
+
+      <!-- Tab 2: Time Travel Control -->
+      <div id="panel-time" class="dock-panel">
+        <div class="time-row-top">
+          <div>
+            <strong id="time-display-main">--</strong>
+            <span id="time-offset-badge" class="muted-tag">即時</span>
+          </div>
+          <div class="time-quick-btns">
+            <button id="btn-time-now" class="chip-btn" type="button">現在</button>
+            <button id="btn-time-dark" class="chip-btn accent" type="button">今晚入黑</button>
+            <button id="btn-time-play" class="chip-btn" type="button">▶ 播放</button>
+          </div>
+        </div>
+
+        <div class="time-mode-row">
+          <div class="time-mode-toggle">
+            <button id="btn-time-mode-hours" class="toggle-chip active" type="button">單晚 ±12h</button>
+            <button id="btn-time-mode-days" class="toggle-chip" type="button">跨日 ±15日</button>
+          </div>
+          <div class="time-quick-btns">
+            <button id="btn-time-prev-day" class="chip-btn" type="button">−1日</button>
+            <button id="btn-time-next-day" class="chip-btn" type="button">+1日</button>
+          </div>
+        </div>
+
+        <div class="slider-wrap">
+          <span id="slider-time-min-lbl" class="slider-end">-12h</span>
+          <input id="slider-time" type="range" min="-720" max="720" step="5" value="0" aria-label="時間偏移" />
+          <span id="slider-time-max-lbl" class="slider-end">+12h</span>
+        </div>
+
+        <div class="time-picker-row">
+          <label for="input-datetime">自訂日期時間</label>
+          <input id="input-datetime" type="datetime-local" />
+        </div>
+      </div>
+
+      <!-- Tab 3: Binocular View Simulation -->
+      <div id="panel-binoc" class="dock-panel">
+        <div class="ar-row-top">
+          <div class="bortle-title-wrap">
+            <strong id="binoc-spec-title">10×50 · 視場 6.5°</strong>
+            <span id="binoc-limit-badge" class="muted-tag">極限 -- 等</span>
+          </div>
+          <div class="time-quick-btns">
+            <button id="btn-binoc-eyepiece" class="chip-btn accent" type="button">湊近目鏡</button>
+            <button id="btn-binoc-targets" class="chip-btn" type="button">圈內天體</button>
+          </div>
+        </div>
+
+        <div id="binoc-presets-row" class="binoc-presets">
+          <button type="button" class="toggle-chip" data-preset="7x50">7×50</button>
+          <button type="button" class="toggle-chip" data-preset="8x42">8×42</button>
+          <button type="button" class="toggle-chip active" data-preset="10x50">10×50</button>
+          <button type="button" class="toggle-chip" data-preset="15x70">15×70</button>
+          <button type="button" class="toggle-chip" data-preset="20x80">20×80</button>
+          <button type="button" class="toggle-chip" id="btn-binoc-custom-toggle">自訂</button>
+        </div>
+
+        <div id="binoc-custom-box" class="binoc-custom-grid hidden">
+          <label>倍率 (×)
+            <input id="input-binoc-mag" type="number" min="2" max="40" step="1" value="10" />
+          </label>
+          <label>口徑 (mm)
+            <input id="input-binoc-ap" type="number" min="20" max="150" step="1" value="50" />
+          </label>
+          <label>視場 (°)
+            <input id="input-binoc-tfov" type="number" min="1.5" max="12" step="0.1" value="6.5" />
+          </label>
+        </div>
+
+        <p id="binoc-summary-text" class="bortle-desc ar-hint">
+          開啟右側「🔭 雙筒」即可查看視場內增光星點與梅西耶深空天體（2D 星盤可拖動瞄準圈）。
+        </p>
+      </div>
+
+      <!-- Tab 4: AR Camera Overlay & Calibration -->
+      <div id="panel-ar" class="dock-panel">
+        <div class="ar-row-top">
+          <div class="bortle-title-wrap">
+            <strong id="ar-status-title">AR 相機實景未開啟</strong>
+            <span id="ar-calib-badge" class="muted-tag">偏移 0° / 0°</span>
+          </div>
+          <div class="time-quick-btns">
+            <button id="btn-ref-calib" class="chip-btn accent" type="button">📍 參考點校正</button>
+            <button id="btn-ar-reset" class="chip-btn" type="button">重置</button>
+          </div>
+        </div>
+
+        <div class="ar-sliders-grid">
+          <div class="ar-slider-row">
+            <span class="ar-slider-label">底色壓暗 <b id="val-ar-opacity">20%</b></span>
+            <input id="slider-ar-opacity" type="range" min="0" max="85" step="5" value="20" aria-label="AR 星圖底色透明度" />
+          </div>
+          <div class="ar-slider-row">
+            <span class="ar-slider-label">方位微調 <b id="val-ar-az">0.0°</b></span>
+            <input id="slider-ar-az" type="range" min="-180" max="180" step="0.5" value="0" aria-label="指南針方位角校正偏移" />
+          </div>
+          <div class="ar-slider-row">
+            <span class="ar-slider-label">仰角微調 <b id="val-ar-alt">0.0°</b></span>
+            <input id="slider-ar-alt" type="range" min="-30" max="30" step="0.5" value="0" aria-label="仰角校正偏移" />
+          </div>
+          <div class="ar-slider-row">
+            <span class="ar-slider-label">鏡頭 FOV <b id="val-ar-fov">64°</b></span>
+            <input id="slider-ar-fov" type="range" min="40" max="90" step="1" value="64" aria-label="AR 鏡頭視角 FOV" />
+          </div>
+        </div>
+
+        <div class="physics-toggles">
+          <button id="toggle-ar-landmarks" class="toggle-chip active" type="button">顯示附近山峰／地標</button>
+          <span class="ar-mini-hint">長按畫面可探測方位／仰角</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Object Detail Bottom Sheet -->
+  <div id="detail-sheet" class="modal-sheet hidden" role="dialog" aria-label="天體詳情">
+    <div class="sheet-card">
+      <div class="sheet-header">
+        <div>
+          <span id="detail-kind" class="detail-kind-badge">恆星</span>
+          <h2 id="detail-title">天狼星 Sirius</h2>
+        </div>
+        <button id="btn-detail-close" class="icon-btn" type="button" aria-label="關閉詳情">✕</button>
+      </div>
+
+      <div id="detail-vis-banner" class="detail-vis-banner" data-pro-only>
+        <span class="vis-dot"></span>
+        <span id="detail-vis-text">肉眼清晰可見</span>
+      </div>
+
+      <div class="detail-grid">
+        <div class="detail-stat">
+          <span class="stat-label">視星等 (Mag)</span>
+          <strong id="detail-mag">-1.46</strong>
+        </div>
+        <div id="detail-stat-limit" class="detail-stat" data-pro-only>
+          <span class="stat-label">該處極限星等</span>
+          <strong id="detail-limit">5.8 等</strong>
+        </div>
+        <div class="detail-stat">
+          <span class="stat-label">方位角 (Az)</span>
+          <strong id="detail-az">東南 142°</strong>
+        </div>
+        <div class="detail-stat">
+          <span class="stat-label">仰角 (Alt)</span>
+          <strong id="detail-alt">+34.2°</strong>
+        </div>
+      </div>
+
+      <div id="detail-extra" class="detail-extra"></div>
+
+      <!-- 24-Hour Visibility & Observing Window Chart -->
+      <div id="vis-section" class="vis-section" data-pro-only>
+        <div class="vis-section-header">
+          <span class="vis-section-title">可見性（24 小時高度與觀測時段）</span>
+          <button id="btn-vis-jump" class="chip-btn accent hidden" type="button">⏭ 跳至此時刻</button>
+        </div>
+
+        <div class="vis-card">
+          <div class="vis-card-top">
+            <div class="vis-alt-group">
+              <strong id="vis-alt-big" class="vis-alt-big">--°</strong>
+              <span id="vis-alt-sub" class="vis-alt-sub">當前高度</span>
+            </div>
+            <div class="vis-az-group">
+              <strong id="vis-az-big" class="vis-az-big">--°</strong>
+              <span id="vis-az-dir" class="vis-az-dir">--</span>
+            </div>
+          </div>
+
+          <div class="vis-canvas-wrap">
+            <canvas id="vis-chart-canvas" aria-label="24 小時高度與暮光可見性曲線圖"></canvas>
+          </div>
+        </div>
+
+        <div class="vis-times-table">
+          <div class="vis-time-row">
+            <span>今晚適合觀測時段</span>
+            <strong id="vis-best-window" class="good-window">--</strong>
+          </div>
+          <div class="vis-time-row">
+            <span>升起時間</span>
+            <strong id="vis-rise-time">--:--</strong>
+          </div>
+          <div class="vis-time-row">
+            <span>落下時間</span>
+            <strong id="vis-set-time">--:--</strong>
+          </div>
+          <div class="vis-time-row">
+            <span>中天時刻</span>
+            <strong id="vis-transit-time">--:--</strong>
+          </div>
+        </div>
+      </div>
+
+      <div class="detail-actions" data-pro-only>
+        <button id="btn-detail-lock" class="primary-btn detail-action-btn" type="button">🎯 鎖定引導</button>
+        <button id="btn-detail-track" class="secondary-btn detail-action-btn" type="button">📌 置中追蹤</button>
+        <button id="btn-detail-hide-meteor" class="secondary-btn detail-action-btn hidden" type="button">✕ 隱藏流星雨標記</button>
+        <button id="btn-detail-observe" class="secondary-btn detail-action-btn" type="button">○ 標記已觀測</button>
+        <button id="btn-detail-moon" class="secondary-btn detail-action-btn hidden" type="button">🌕 月相月面</button>
+        <button id="btn-detail-jupiter" class="secondary-btn detail-action-btn hidden" type="button">🪐 木星衛星</button>
+        <button id="btn-detail-iau" class="secondary-btn detail-action-btn" type="button">🗺 IAU 尋星圖</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Location & Interactive Map Picker Modal -->
+  <div id="location-modal" class="modal-overlay hidden" role="dialog" aria-label="選擇觀星地點">
+    <div class="modal-box location-modal-box">
+      <div class="sheet-header">
+        <h2>選擇觀星地點</h2>
+        <button id="btn-loc-close" class="icon-btn" type="button" aria-label="關閉地點選單">✕</button>
+      </div>
+
+      <div class="loc-mode-tabs" id="loc-mode-tabs" role="tablist">
+        <button type="button" class="toggle-chip active" data-loc-tab="map">🗺 地圖自點</button>
+        <button type="button" class="toggle-chip" data-loc-tab="presets">📍 熱門地點</button>
+        <button type="button" class="toggle-chip" data-loc-tab="manual">⌨ 手動座標</button>
+      </div>
+
+      <!-- Tab A: Interactive Tap-to-Pick Map -->
+      <div id="loc-tab-map" class="loc-tab-panel active">
+        <div class="map-picker-wrap">
+          <canvas id="location-map-canvas" aria-label="互動地圖選取觀星地點"></canvas>
+          <div class="map-ctrl-stack">
+            <button id="btn-map-zoom-in" class="map-ctrl-btn" type="button" aria-label="放大地圖">＋</button>
+            <button id="btn-map-zoom-out" class="map-ctrl-btn" type="button" aria-label="縮小地圖">－</button>
+            <button id="btn-map-gps" class="map-ctrl-btn" type="button" title="定位至目前 GPS">◎</button>
+          </div>
+        </div>
+        <div class="map-picked-card">
+          <div class="map-picked-info">
+            <strong id="map-picked-name">點擊地圖任意位置選取觀星點</strong>
+            <span id="map-picked-meta">支援單指拖曳、雙指縮放，或點擊綠點快速鎖定熱門地點</span>
+          </div>
+          <span id="map-picked-bortle" class="bortle-dot">B4.1</span>
+        </div>
+        <button id="btn-map-apply" class="primary-btn" type="button">✓ 套用此地圖位置</button>
+      </div>
+
+      <!-- Tab B: GPS & Curated Presets -->
+      <div id="loc-tab-presets" class="loc-tab-panel">
+        <button id="btn-use-gps" class="primary-btn" type="button">
+          ◎ 使用目前 GPS 位置（自動估算 Bortle）
+        </button>
+        <p id="gps-status-msg" class="status-msg"></p>
+        <div id="preset-list" class="preset-list"></div>
+      </div>
+
+      <!-- Tab C: Manual Lat/Lon Form -->
+      <div id="loc-tab-manual" class="loc-tab-panel">
+        <form id="custom-coord-form" class="coord-form">
+          <h3>手動輸入經緯度</h3>
+          <div class="coord-inputs">
+            <label>緯度 (Lat)
+              <input id="input-lat" type="number" step="0.0001" min="-90" max="90" required />
+            </label>
+            <label>經度 (Lon)
+              <input id="input-lon" type="number" step="0.0001" min="-180" max="180" required />
+            </label>
+          </div>
+          <button type="submit" class="primary-btn">套用自訂座標</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Layers, Sky Cultures & Comparison Modal -->
+  <div id="layers-modal" class="modal-overlay hidden" role="dialog" aria-label="圖層與星圖文化設定">
+    <div class="modal-box">
+      <div class="sheet-header">
+        <h2>圖層與星圖文化</h2>
+        <button id="btn-layers-close" class="icon-btn" type="button" aria-label="關閉設定">✕</button>
+      </div>
+
+      <div class="setting-section">
+        <span class="setting-label">天體與星座標示語言</span>
+        <div class="segmented" id="lang-segmented">
+          <button type="button" data-lang="both" class="active">中英雙語</button>
+          <button type="button" data-lang="zh">繁體中文</button>
+          <button type="button" data-lang="en">English</button>
+        </div>
+      </div>
+
+      <div class="setting-section culture-section">
+        <div class="culture-sec-head">
+          <span class="setting-label" style="margin-bottom:0;">星圖文化與雙圖對比</span>
+          <button id="btn-manage-cultures" class="chip-btn accent" type="button">⚙ 揀選星圖 (2/13)</button>
+        </div>
+        <div class="culture-select-grid">
+          <label class="culture-select-row">
+            <span><i class="cmp-dot pri"></i> 主星圖（冷藍實線）</span>
+            <select id="select-primary-culture"></select>
+          </label>
+          <label class="culture-select-row">
+            <span><i class="cmp-dot cmp"></i> 對比星圖（暖金虛線）</span>
+            <select id="select-compare-culture"></select>
+          </label>
+        </div>
+      </div>
+
+      <div class="setting-list">
+        <label class="switch-row">
+          <span>星座／星官連線</span>
+          <input id="opt-constellations" type="checkbox" checked />
+        </label>
+        <label class="switch-row">
+          <span>天體與星座名稱</span>
+          <input id="opt-labels" type="checkbox" checked />
+        </label>
+        <label class="switch-row">
+          <span>銀河雲帶（受光害影響）</span>
+          <input id="opt-milkyway" type="checkbox" checked />
+        </label>
+        <label class="switch-row">
+          <span>肉眼深空天體（DSO）</span>
+          <input id="opt-dsos" type="checkbox" checked />
+        </label>
+        <label class="switch-row">
+          <span>人造衛星實時位置與飛越軌跡</span>
+          <input id="opt-satellites" type="checkbox" checked />
+        </label>
+        <label class="switch-row">
+          <span>Starlink 星鏈（含星鏈火車，按需載入）</span>
+          <input id="opt-starlink" type="checkbox" />
+        </label>
+        <div id="starlink-limit-row" class="planet-mode-row hidden">
+          <div class="starlink-limit-head">
+            <span>Starlink 同屏上限</span>
+            <span id="starlink-status-hint" class="starlink-status-hint">未載入</span>
+          </div>
+          <div class="segmented" id="starlink-limit-segmented">
+            <button type="button" data-slimit="30">30 顆</button>
+            <button type="button" data-slimit="60" class="active">60 顆</button>
+            <button type="button" data-slimit="120">120 顆</button>
+          </div>
+        </div>
+        <label class="switch-row">
+          <span>太陽與月亮 24 小時軌跡</span>
+          <input id="opt-sunmoon-path" type="checkbox" />
+        </label>
+        <label class="switch-row">
+          <span>五大行星行動軌跡</span>
+          <input id="opt-planet-path" type="checkbox" />
+        </label>
+        <div id="planet-path-mode-row" class="planet-mode-row hidden">
+          <span>行星軌跡模式</span>
+          <div class="segmented" id="planet-path-segmented">
+            <button type="button" data-pmode="diurnal" class="active">24h 升落弧線</button>
+            <button type="button" data-pmode="zodiac">120日 黃道逆行</button>
+          </div>
+        </div>
+        <label class="switch-row">
+          <span>活躍流星雨輻射點（IMO 數據）</span>
+          <input id="opt-meteor-radiants" type="checkbox" checked />
+        </label>
+        <label class="switch-row">
+          <span>☄️ 活躍彗星與彗尾（IAU MPC ≤12 等）</span>
+          <input id="opt-comets" type="checkbox" checked />
+        </label>
+        <label class="switch-row">
+          <span>✋ 手掌量角尺比例圈（1°/5°/10°/20°）</span>
+          <input id="opt-hand-ruler" type="checkbox" />
+        </label>
+        <label class="switch-row">
+          <span>地平方位仰角網格</span>
+          <input id="opt-grid" type="checkbox" />
+        </label>
+      </div>
+
+      <p class="modal-footnote">
+        提示：可於「⚙ 揀選星圖」勾選想啟用嘅世界古星圖，已勾選者會即時顯示於上方切換與對比選單。
+      </p>
+    </div>
+  </div>
+
+  <!-- Sky Culture Selection Manager Modal -->
+  <div id="cultures-modal" class="modal-overlay hidden" role="dialog" aria-label="管理可用星圖文化">
+    <div class="modal-box cultures-modal-box">
+      <div class="sheet-header">
+        <div>
+          <span class="detail-kind-badge">Stellarium 開源星象庫</span>
+          <h2>揀選可用世界星圖文化</h2>
+        </div>
+        <button id="btn-cultures-close" class="icon-btn" type="button" aria-label="關閉星圖管理">✕</button>
+      </div>
+      <div class="cultures-quick-bar">
+        <span class="ar-mini-hint">已勾選嘅星圖會出現於切換與對比選單</span>
+        <div class="iau-toolbar-group">
+          <button id="btn-open-culture-atlas" class="chip-btn accent" type="button">📚 查閱星官圖鑑</button>
+          <button id="btn-cultures-default" class="chip-btn" type="button">中西方預設</button>
+          <button id="btn-cultures-all" class="chip-btn" type="button">全部啟用</button>
+        </div>
+      </div>
+      <div id="cultures-checklist" class="cultures-checklist"></div>
+      <button id="btn-cultures-done" class="primary-btn" type="button" style="margin-top:8px;">✓ 完成並套用</button>
+    </div>
+  </div>
+
+  <!-- Binocular In-FOV Targets Modal -->
+  <div id="binoc-targets-modal" class="modal-overlay hidden" role="dialog" aria-label="雙筒視野內天體清單">
+    <div class="modal-box">
+      <div class="sheet-header">
+        <div>
+          <span class="detail-kind-badge" id="binoc-modal-badge">10×50 · 6.5°</span>
+          <h2>視野範圍內可見天體</h2>
+        </div>
+        <button id="btn-binoc-targets-close" class="icon-btn" type="button" aria-label="關閉清單">✕</button>
+      </div>
+      <p id="binoc-modal-summary" class="status-msg"></p>
+      <div id="binoc-targets-list" class="preset-list"></div>
+    </div>
+  </div>
+
+  <!-- AR Reference-Point Calibration Modal (Progressive 1 -> 2 -> 3 Point 3D Alignment) -->
+  <div id="ref-calib-modal" class="modal-overlay hidden" role="dialog" aria-label="AR 參考點多點定位校正">
+    <div class="modal-box">
+      <div class="sheet-header">
+        <div>
+          <span class="detail-kind-badge">AR 1–3 點 3D 球面校正</span>
+          <h2>選擇對齊參考點</h2>
+        </div>
+        <button id="btn-ref-modal-close" class="icon-btn" type="button" aria-label="關閉參考點選單">✕</button>
+      </div>
+
+      <div id="ref-calib-status-card" class="ref-status-card">
+        <div class="ref-status-head">
+          <div>
+            <strong id="ref-status-mode">尚未校正（支援 1 → 2 → 3 點漸進升級）</strong>
+            <span id="ref-status-sub">鎖定第 1 點即時生效；加至 2–3 點自動升級全天 3D 球面旋轉校正</span>
+          </div>
+          <button id="btn-ref-clear-all" class="chip-btn hidden" type="button">全部歸零</button>
+        </div>
+        <div id="ref-points-list" class="ref-points-list hidden"></div>
+        <div id="ref-quality-warn" class="ref-quality-warn hidden"></div>
+      </div>
+
+      <button id="btn-fetch-osm" class="secondary-btn" type="button">
+        🌐 查詢全球附近 OpenStreetMap 山峰／燈塔／高塔
+      </button>
+      <p id="osm-status-msg" class="status-msg">建議揀選距離 > 1 km 嘅遠山／地標，或天上月球／亮星（精準度最高）。</p>
+
+      <div id="ref-list" class="preset-list"></div>
+    </div>
+  </div>
+
+  <!-- Celestial Object Search Modal -->
+  <div id="search-modal" class="modal-overlay hidden" role="dialog" aria-label="搜尋星體與深空天體">
+    <div class="modal-box search-modal-box">
+      <div class="sheet-header">
+        <h2>搜尋星體與天體</h2>
+        <button id="btn-search-close" class="icon-btn" type="button" aria-label="關閉搜尋">✕</button>
+      </div>
+
+      <div class="search-input-wrap">
+        <span class="search-icon" aria-hidden="true">🔍</span>
+        <input id="input-search" type="search" placeholder="輸入星名、M31、彗星 C/2023 A3、獵戶座或 HIP…" autocomplete="off" />
+        <button id="btn-search-clear" class="banner-close hidden" type="button" aria-label="清除搜尋文字">✕</button>
+      </div>
+
+      <div id="search-cat-tabs" class="search-cat-tabs" role="tablist">
+        <button type="button" class="toggle-chip active" data-cat="tonight">今晚推薦</button>
+        <button type="button" class="toggle-chip" data-cat="solar">太陽系</button>
+        <button type="button" class="toggle-chip" data-cat="comets">☄️ 彗星</button>
+        <button type="button" class="toggle-chip" data-cat="satellites">🛰 人造衛星</button>
+        <button type="button" class="toggle-chip" data-cat="stars">亮星</button>
+        <button type="button" class="toggle-chip" data-cat="dsos">梅西耶／深空</button>
+        <button type="button" class="toggle-chip" data-cat="constellations">88 星座</button>
+      </div>
+
+      <div id="sat-subfilter-row" class="sat-subfilter-row hidden">
+        <button type="button" class="chip-btn active" data-satfilter="all">全部衛星</button>
+        <button type="button" class="chip-btn" data-satfilter="core">太空站／亮星</button>
+        <button type="button" class="chip-btn" data-satfilter="starlink">Starlink 星鏈</button>
+        <button type="button" class="chip-btn" data-satfilter="train">🚂 星鏈火車</button>
+      </div>
+
+      <div id="dso-subfilter-row" class="sat-subfilter-row hidden">
+        <button type="button" class="chip-btn active" data-dsofilter="all">全部深空 (1,134)</button>
+        <button type="button" class="chip-btn" data-dsofilter="messier">梅西耶 (110)</button>
+        <button type="button" class="chip-btn" data-dsofilter="caldwell">科德韋爾 (109)</button>
+        <button type="button" class="chip-btn" data-dsofilter="ngc">明亮 NGC (904)</button>
+      </div>
+
+      <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <!-- Classic IAU / Sky & Telescope Style Constellation Finder Chart Modal -->
+  <div id="iau-modal" class="modal-overlay hidden" role="dialog" aria-label="IAU 風格尋星圖">
+    <div class="modal-box iau-modal-box">
+      <div class="sheet-header iau-header">
+        <div>
+          <span class="detail-kind-badge" id="iau-con-badge">IAU 尋星圖</span>
+          <h2 id="iau-title">天蠍座 SCORPIUS</h2>
+        </div>
+        <button id="btn-iau-close" class="icon-btn" type="button" aria-label="關閉 IAU 尋星圖">✕</button>
+      </div>
+
+      <div class="iau-toolbar">
+        <div class="iau-toolbar-group">
+          <button id="btn-iau-theme" class="chip-btn" type="button">經典白底</button>
+          <button id="btn-iau-binoc" class="chip-btn" type="button">🔭 雙筒圈</button>
+          <button id="btn-iau-plan-hop" class="chip-btn" type="button">📍 規劃跳星</button>
+          <button id="btn-iau-fullscreen" class="chip-btn" type="button">⛶ 全屏</button>
+        </div>
+        <div class="iau-toolbar-group">
+          <button id="btn-iau-zoom-out" class="chip-btn" type="button">－</button>
+          <button id="btn-iau-zoom-reset" class="chip-btn" type="button">重置</button>
+          <button id="btn-iau-zoom-in" class="chip-btn" type="button">＋</button>
+        </div>
+      </div>
+
+      <div id="iau-hop-bar" class="iau-hop-bar hidden">
+        <div id="iau-hop-summary" class="iau-hop-summary">輕點星圖依序放置雙筒視野圈（① → ② → ③）</div>
+        <div class="iau-hop-actions">
+          <button id="btn-iau-hop-undo" class="chip-btn" type="button">↩ 撤銷</button>
+          <button id="btn-iau-hop-clear" class="chip-btn" type="button">清空</button>
+          <button id="btn-iau-hop-save" class="chip-btn accent" type="button">💾 儲存</button>
+          <select id="select-iau-saved-routes" aria-label="載入已儲存跳星路線">
+            <option value="">已存路線…</option>
+          </select>
+          <button id="btn-iau-hop-del" class="chip-btn hidden" type="button" title="刪除此已存路線">🗑</button>
+        </div>
+      </div>
+
+      <div class="iau-mag-bar">
+        <button id="btn-iau-filter-mode" class="chip-btn" type="button" title="切換星等或 Bortle 光害篩選">星等</button>
+        <span class="iau-mag-label"><b id="iau-mag-val">全部 (≤6.8等)</b></span>
+        <input id="slider-iau-mag" type="range" min="1.0" max="6.8" step="0.5" value="6.8" aria-label="IAU 尋星圖星等或 Bortle 篩選" />
+        <button id="btn-iau-sync-env" class="chip-btn" type="button">同步環境</button>
+      </div>
+
+      <div class="iau-culture-bar">
+        <label class="iau-culture-label">
+          <span>文化對比</span>
+          <select id="select-iau-culture" aria-label="IAU 尋星圖文化星圖對比"></select>
+        </label>
+        <button id="btn-iau-western-toggle" class="chip-btn hidden" type="button">疊加中</button>
+      </div>
+
+      <div id="iau-canvas-wrap" class="iau-canvas-wrap">
+        <canvas id="iau-canvas" aria-label="IAU 赤道尋星圖畫布"></canvas>
+        <div id="iau-inspect-card" class="iau-inspect-card hidden" role="region" aria-label="所選星體詳情">
+          <div class="moon-fc-head">
+            <strong id="iau-ic-title">--</strong>
+            <span id="iau-ic-badge" class="moon-tier-badge">--</span>
+            <button id="btn-iau-ic-close" class="banner-close" type="button" aria-label="關閉星體詳情卡">✕</button>
+          </div>
+          <div id="iau-ic-meta" class="moon-fc-meta">--</div>
+          <div id="iau-ic-desc" class="moon-fc-desc"></div>
+          <div class="iau-ic-actions">
+            <button id="btn-iau-ic-lock" class="chip-btn accent" type="button">🎯 鎖定引導</button>
+            <button id="btn-iau-ic-observe" class="chip-btn" type="button">○ 標記已觀測</button>
+            <button id="btn-iau-ic-detail" class="chip-btn" type="button">📈 24h 曲線</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="iau-footer">
+        <span id="iau-coord-note" class="ar-mini-hint">可拖曳平移或雙指縮放</span>
+        <button id="btn-iau-lock" class="primary-btn iau-lock-btn" type="button">🎯 鎖定並返星空導航</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Real-Time Stargazing Weather & 3-Night Forecast Modal -->
+  <div id="weather-modal" class="modal-overlay hidden" role="dialog" aria-label="實時觀星天氣與今晚預報">
+    <div class="modal-box weather-modal-box">
+      <div class="sheet-header">
+        <div>
+          <span class="detail-kind-badge" id="weather-loc-badge">實時觀星天氣</span>
+          <h2>觀星適宜度與今晚預報</h2>
+        </div>
+        <div class="weather-header-actions">
+          <button id="btn-weather-refresh" class="icon-btn" type="button" aria-label="重新整理天氣">↻</button>
+          <button id="btn-weather-close" class="icon-btn" type="button" aria-label="關閉天氣視窗">✕</button>
+        </div>
+      </div>
+      <div id="weather-modal-body" class="weather-modal-body">
+        <p class="status-msg">正在取得 Open-Meteo 與香港天文台實時數據…</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Jupiter Galilean Moons Lock & Time-Lapse Observatory Modal -->
+  <div id="jupiter-modal" class="modal-overlay hidden" role="dialog" aria-label="木星與伽利略四大衛星動態觀測">
+    <div class="modal-box jupiter-modal-box">
+      <div class="sheet-header">
+        <div>
+          <span class="detail-kind-badge">Meeus 第 44 章解析軌道</span>
+          <h2>🪐 木星鎖定 · 伽利略四大衛星</h2>
+        </div>
+        <button id="btn-jup-close" class="icon-btn" type="button" aria-label="關閉木星衛星視窗">✕</button>
+      </div>
+
+      <div class="iau-toolbar">
+        <div class="iau-toolbar-group">
+          <button id="btn-jup-now" class="chip-btn" type="button">同步現在</button>
+          <button id="btn-jup-play" class="chip-btn accent" type="button">▶ 播放運行</button>
+        </div>
+        <div class="iau-toolbar-group">
+          <button id="btn-jup-invert" class="chip-btn" type="button">正像</button>
+          <button id="btn-jup-sync-sky" class="chip-btn" type="button">套用至主星圖</button>
+        </div>
+      </div>
+
+      <div class="jup-canvas-wrap">
+        <canvas id="jupiter-canvas" aria-label="木星與木衛一至四實時位置與 48 小時軌道圖"></canvas>
+      </div>
+
+      <div class="jup-time-ctrl">
+        <div class="jup-time-head">
+          <strong id="jup-time-label">--</strong>
+          <span id="jup-offset-label" class="muted-tag">+0.0 小時</span>
+        </div>
+        <div class="slider-wrap" style="margin-bottom:4px;">
+          <span class="slider-end">-24h</span>
+          <input id="slider-jup-hours" type="range" min="-24" max="48" step="0.25" value="0" aria-label="木星衛星時間推移（小時）" />
+          <span class="slider-end">+48h</span>
+        </div>
+      </div>
+
+      <div id="jup-moons-status" class="jup-moons-grid"></div>
+    </div>
+  </div>
+
+  <!-- Moon Phase Observatory & High-Res Bilingual Lunar Atlas Modal -->
+  <div id="moon-modal" class="modal-overlay hidden" role="dialog" aria-label="月相觀測室與高清月面地圖">
+    <div class="modal-box moon-modal-box">
+      <div class="sheet-header moon-header">
+        <div>
+          <span class="detail-kind-badge" id="moon-phase-badge">月相觀測室 · NASA LRO × IAU</span>
+          <h2 id="moon-title">🌕 月相與高清月面地圖</h2>
+          <div id="moon-meta-sub" class="moon-meta-sub">--</div>
+        </div>
+        <button id="btn-moon-close" class="icon-btn" type="button" aria-label="關閉月相觀測室">✕</button>
+      </div>
+
+      <div class="moon-search-bar">
+        <input id="input-moon-search" type="search" placeholder="搜尋 1,199 個月面地標（如 靜海、第谷、Plato、Apollo 11）…" autocomplete="off" />
+        <select id="select-moon-cat" aria-label="月面地形分類">
+          <option value="all">全類別</option>
+          <option value="mare">月海／洋／灣</option>
+          <option value="crater">環形山</option>
+          <option value="mountain">山脈／月岬</option>
+          <option value="valley">月谷／月溪／斷崖</option>
+          <option value="landing">探月登陸點</option>
+        </select>
+        <div id="moon-search-dropdown" class="moon-search-dropdown hidden"></div>
+      </div>
+
+      <div class="moon-ctrl-strip">
+        <div id="moon-tier-filters" class="moon-tier-pills">
+          <button type="button" class="chip-btn active" data-tier="0">全難度</button>
+          <button type="button" class="chip-btn" data-tier="1">👁 肉眼</button>
+          <button type="button" class="chip-btn" data-tier="2">🔭 雙筒</button>
+          <button type="button" class="chip-btn" data-tier="3">🔭 小鏡</button>
+          <button type="button" class="chip-btn" data-tier="4">🔬 挑戰</button>
+        </div>
+        <div class="iau-toolbar-group">
+          <button id="btn-moon-orient" class="chip-btn accent" type="button">正像</button>
+          <button id="btn-moon-zoom-out" class="chip-btn" type="button">－</button>
+          <button id="btn-moon-zoom-reset" class="chip-btn" type="button">1×</button>
+          <button id="btn-moon-zoom-in" class="chip-btn" type="button">＋</button>
+        </div>
+      </div>
+
+      <div class="moon-canvas-wrap">
+        <canvas id="moon-canvas" aria-label="NASA LRO 高清互動月面放大圖"></canvas>
+        <div id="moon-feature-card" class="moon-feature-card hidden">
+          <div class="moon-fc-head">
+            <strong id="moon-fc-title">--</strong>
+            <span id="moon-fc-tier" class="moon-tier-badge">--</span>
+            <button id="btn-moon-fc-close" class="banner-close" type="button" aria-label="關閉地標卡">✕</button>
+          </div>
+          <div id="moon-fc-meta" class="moon-fc-meta">--</div>
+          <div id="moon-fc-light" class="moon-fc-light">--</div>
+          <div id="moon-fc-desc" class="moon-fc-desc"></div>
+          <div class="moon-fc-actions">
+            <button id="btn-moon-observe" class="chip-btn" type="button">○ 標記已觀測</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="moon-bottom-tabs" id="moon-bottom-tabs">
+        <button type="button" class="chip-btn active" data-mtab="time">⏱ 時間與月相變化</button>
+        <button type="button" class="chip-btn" data-mtab="cal">📅 本月月相日曆</button>
+        <button id="btn-moon-sync-sky" class="chip-btn accent" type="button" style="margin-left:auto;">套用至主星圖</button>
+      </div>
+
+      <div id="moon-tab-time" class="moon-tab-panel active">
+        <div class="jup-time-head">
+          <strong id="moon-time-label">--</strong>
+          <div class="iau-toolbar-group">
+            <button id="btn-moon-today" class="chip-btn" type="button">今天</button>
+            <button id="btn-moon-play" class="chip-btn accent" type="button">▶ 播放月相</button>
+          </div>
+        </div>
+        <div class="slider-wrap" style="margin-bottom:2px;">
+          <span class="slider-end">-15日</span>
+          <input id="slider-moon-days" type="range" min="-15" max="15" step="0.25" value="0" aria-label="月相日期偏移（天）" />
+          <span class="slider-end">+15日</span>
+        </div>
+      </div>
+
+      <div id="moon-tab-cal" class="moon-tab-panel">
+        <div class="moon-cal-nav">
+          <button id="btn-moon-cal-prev" class="chip-btn" type="button">◀ 上月</button>
+          <strong id="moon-cal-month-label">--</strong>
+          <button id="btn-moon-cal-next" class="chip-btn" type="button">下月 ▶</button>
+        </div>
+        <div id="moon-primary-phases" class="moon-primary-phases"></div>
+        <div id="moon-calendar-grid" class="moon-calendar-grid"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Unified Learning & Reference Hub Modal (Star-Hopping, 13-Culture Atlas, Full-Year Calendar, Double Stars) -->
+  <div id="guides-modal" class="modal-overlay hidden" role="dialog" aria-label="尋星與天文學堂">
+    <div class="modal-box search-modal-box hub-modal-box">
+      <div class="sheet-header">
+        <div>
+          <span class="detail-kind-badge">LocalSkyMap 觀星學堂與查閱中心</span>
+          <h2>🧭 尋星與天文學堂</h2>
+        </div>
+        <button id="btn-guides-close" class="icon-btn" type="button" aria-label="關閉尋星與學堂">✕</button>
+      </div>
+
+      <div id="hub-tabs" class="hub-tabs" role="tablist">
+        <button type="button" class="toggle-chip" data-hub="tonight">🗓 今晚清單</button>
+        <button type="button" class="toggle-chip active" data-hub="guides">🧭 尋星指南</button>
+        <button type="button" class="toggle-chip" data-hub="quiz">🎯 認星測驗</button>
+        <button type="button" class="toggle-chip" data-hub="log">📓 觀星日誌</button>
+        <button type="button" class="toggle-chip" data-hub="cultures">📚 文化圖鑑</button>
+        <button type="button" class="toggle-chip" data-hub="calendar">📆 全年日曆</button>
+        <button type="button" class="toggle-chip" data-hub="doubles">🌈 彩色雙星</button>
+        <button type="button" class="toggle-chip" data-hub="handbook">✋ 觀星手冊</button>
+      </div>
+
+      <!-- Hub Panel 0: Tonight's Personalized Study Plan -->
+      <div id="hub-panel-tonight" class="hub-panel">
+        <div id="tonight-plan-meta" class="status-msg" style="margin:0 0 6px;"></div>
+        <div id="tonight-plan-list" class="search-results"></div>
+      </div>
+
+      <!-- Hub Panel 1: Star-Hopping Guides -->
+      <div id="hub-panel-guides" class="hub-panel active">
+        <div id="guides-mode-tabs" class="loc-mode-tabs" role="tablist">
+          <button type="button" class="toggle-chip active" data-gmode="naked">👁 肉眼尋星 (8)</button>
+          <button type="button" class="toggle-chip" data-gmode="binoc">🔭 雙筒跳星 (8)</button>
+        </div>
+        <div id="guides-list" class="search-results"></div>
+      </div>
+
+      <!-- Hub Panel 2: 13-Culture Sky Atlas Browser -->
+      <div id="hub-panel-cultures" class="hub-panel">
+        <div class="culture-atlas-bar">
+          <select id="select-atlas-culture" aria-label="選擇要查閱嘅星圖文化"></select>
+          <div class="iau-toolbar-group" id="atlas-kind-tabs">
+            <button type="button" class="chip-btn active" data-akind="asterisms">星官／星座</button>
+            <button type="button" class="chip-btn" data-akind="stars">傳統星名</button>
+          </div>
+        </div>
+        <div class="search-input-wrap" style="margin-bottom:6px;padding:6px 10px;">
+          <input id="input-atlas-filter" type="search" placeholder="篩選此文化內嘅星官或星名…" autocomplete="off" />
+        </div>
+        <div id="atlas-culture-desc" class="status-msg" style="margin:0 0 6px;"></div>
+        <div id="culture-atlas-list" class="search-results"></div>
+      </div>
+
+      <!-- Hub Panel 3: Full-Year Astronomical Events Calendar -->
+      <div id="hub-panel-calendar" class="hub-panel">
+        <div class="cal-filter-row">
+          <div class="iau-toolbar-group" id="cal-year-tabs">
+            <button type="button" class="chip-btn active" data-cyear="2026">2026</button>
+            <button type="button" class="chip-btn" data-cyear="2027">2027</button>
+            <button type="button" class="chip-btn" data-cyear="2028">2028</button>
+          </div>
+          <select id="select-cal-cat" aria-label="篩選天文現象類別">
+            <option value="all">全部天象</option>
+            <option value="meteor">🌠 流星雨 (12)</option>
+            <option value="eclipse">🩸 日月食</option>
+            <option value="planet">🪐 行星衝／大距／相合</option>
+            <option value="moon">🌕 超級月亮與合月</option>
+            <option value="season">☀️ 二分二至</option>
+          </select>
+        </div>
+        <div id="astro-calendar-list" class="search-results"></div>
+      </div>
+
+      <!-- Hub Panel 4: City Colorful Double Stars -->
+      <div id="hub-panel-doubles" class="hub-panel">
+        <p class="status-msg" style="margin:0 0 6px;">雙星唔怕市區光害（Bortle 7–9 依然璀璨），係練習雙筒／小望遠鏡對焦與色彩辨認嘅最佳目標！</p>
+        <div id="doubles-list" class="search-results"></div>
+      </div>
+
+      <!-- Hub Panel 5: Interactive Blind-Test Sky Quiz -->
+      <div id="hub-panel-quiz" class="hub-panel">
+        <div class="quiz-topbar">
+          <div class="iau-toolbar-group" id="quiz-mode-tabs">
+            <button type="button" class="chip-btn active" data-qmode="western">西方星座</button>
+            <button type="button" class="chip-btn" data-qmode="chinese">中國星官</button>
+            <button type="button" class="chip-btn" data-qmode="bright_stars">著名亮星</button>
+          </div>
+          <span id="quiz-score-badge" class="muted-tag">0/0 · 連勝 0</span>
+        </div>
+        <div class="quiz-mag-bar">
+          <span class="iau-mag-label">IAU 星等篩選 <b id="quiz-mag-val">≤ 5.5 等</b></span>
+          <input id="slider-quiz-mag" type="range" min="3.0" max="6.5" step="0.5" value="5.5" aria-label="認星測驗 IAU 星等上限篩選" />
+        </div>
+        <div class="quiz-canvas-wrap">
+          <canvas id="quiz-canvas" aria-label="IAU 風格認星盲測星場畫布"></canvas>
+        </div>
+        <div id="quiz-prompt" class="quiz-prompt">隱藏星座線後，你能認出圖中央係邊個星座嗎？</div>
+        <div id="quiz-options" class="quiz-options-grid"></div>
+        <div id="quiz-feedback" class="quiz-feedback hidden"></div>
+        <button id="btn-quiz-next" class="primary-btn" type="button" style="margin-top:6px;">下一題 ▶</button>
+      </div>
+
+      <!-- Hub Panel 6: Personal Observing Log & 5 Achievement Checklists -->
+      <div id="hub-panel-log" class="hub-panel">
+        <div id="log-checklist-tabs" class="hub-tabs" style="padding:0 0 6px;"></div>
+        <div class="obs-topbar">
+          <div class="obs-progress-wrap">
+            <div class="obs-progress-head">
+              <strong id="log-progress-title">--</strong>
+              <span id="log-progress-text" class="muted-tag">0 / 0 (0%)</span>
+            </div>
+            <div class="obs-progress-bar">
+              <div id="log-progress-fill" class="obs-progress-fill" style="width:0%"></div>
+            </div>
+          </div>
+          <div class="iau-toolbar-group">
+            <button id="btn-log-export" class="chip-btn" type="button">⬇ 匯出</button>
+            <button id="btn-log-import" class="chip-btn" type="button">⬆ 匯入</button>
+            <input id="input-log-import" type="file" accept=".json,application/json" class="hidden" />
+          </div>
+        </div>
+        <div id="log-items-list" class="search-results"></div>
+      </div>
+
+      <!-- Hub Panel 7: Stargazing Field Handbook & Hand Angular Ruler -->
+      <div id="hub-panel-handbook" class="hub-panel">
+        <div class="cal-filter-row" style="margin-bottom:6px;">
+          <span class="ar-mini-hint">離線隨身觀星實戰技巧 · 即開即用</span>
+          <button id="btn-handbook-toggle-ruler" class="chip-btn accent" type="button">✋ 開啟星圖手掌量角尺</button>
+        </div>
+        <div id="handbook-list" class="search-results"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Stargazing Notes Modal (Apple-Notes-style General + Location Notes) -->
+  <div id="notes-modal" class="modal-overlay hidden" role="dialog" aria-label="觀星筆記">
+    <div class="modal-card notes-modal-card">
+      <div class="sheet-header">
+        <div>
+          <span class="detail-kind-badge">隨身記事</span>
+          <h2>📝 觀星筆記</h2>
+        </div>
+        <button id="btn-notes-close" class="icon-btn" type="button" aria-label="關閉觀星筆記">✕</button>
+      </div>
+
+      <!-- View 1: Notes List View -->
+      <div id="notes-list-view" class="notes-view">
+        <div class="notes-topbar">
+          <div class="search-input-wrap notes-search-wrap">
+            <span class="search-icon" aria-hidden="true">🔍</span>
+            <input id="input-notes-search" type="search" placeholder="搜尋筆記標題或內容…" autocomplete="off" />
+          </div>
+          <div class="notes-pro-tools" data-pro-only>
+            <button id="btn-notes-export" class="chip-btn" type="button" title="匯出筆記 JSON 備份">⬇ 匯出</button>
+            <button id="btn-notes-import" class="chip-btn" type="button" title="匯入筆記 JSON 備份">⬆ 匯入</button>
+            <input id="input-notes-import" type="file" accept=".json,application/json" class="hidden" />
+          </div>
+        </div>
+
+        <div class="notes-filter-bar" data-pro-only>
+          <div id="notes-cat-tabs" class="notes-cat-tabs">
+            <button type="button" class="toggle-chip active" data-notetab="all">全部</button>
+            <button type="button" class="toggle-chip" data-notetab="location">📍 地點筆記</button>
+            <button type="button" class="toggle-chip" data-notetab="general">📝 一般筆記</button>
+          </div>
+          <select id="select-notes-loc-filter" class="iau-culture-select notes-loc-select hidden" aria-label="依地點篩選筆記">
+            <option value="all">全部地點</option>
+          </select>
+        </div>
+
+        <div class="notes-create-row">
+          <button id="btn-notes-new-loc" class="chip-btn accent" data-pro-only type="button">＋ 地點筆記</button>
+          <button id="btn-notes-new-gen" class="chip-btn accent" type="button">＋ 新增筆記</button>
+          <button id="btn-notes-relock" class="chip-btn notes-relock-btn" data-pro-only type="button">🔒 鎖回極簡</button>
+        </div>
+
+        <div id="notes-cards-list" class="notes-cards-list"></div>
+      </div>
+
+      <!-- View 2: Note Editor View -->
+      <div id="notes-editor-view" class="notes-view hidden">
+        <div class="notes-editor-bar">
+          <button id="btn-notes-back" class="chip-btn" type="button">◀ 返回清單</button>
+          <div class="notes-footer-actions">
+            <button id="btn-notes-delete" class="chip-btn notes-del-btn hidden" type="button">🗑 刪除</button>
+            <button id="btn-notes-save" class="primary-btn notes-save-btn" type="button">儲存</button>
+          </div>
+        </div>
+
+        <div class="notes-loc-bind-row" data-pro-only>
+          <div class="notes-kind-toggle">
+            <button id="btn-note-kind-loc" type="button" class="toggle-chip">📍 地點筆記</button>
+            <button id="btn-note-kind-gen" type="button" class="toggle-chip active">📝 一般筆記</button>
+          </div>
+          <div id="notes-loc-picker-wrap" class="notes-loc-picker-wrap hidden">
+            <select id="select-note-editor-loc" class="iau-culture-select" aria-label="選擇筆記綁定地點"></select>
+            <input
+              id="input-note-custom-loc"
+              class="notes-title-input hidden"
+              type="text"
+              placeholder="輸入自訂地點名稱（例如：大東山露營區）"
+              autocomplete="off"
+            />
+          </div>
+        </div>
+
+        <input
+          id="input-note-title"
+          class="notes-title-input"
+          type="text"
+          placeholder="標題（可留空，自動取首行）"
+          autocomplete="off"
+        />
+
+        <textarea
+          id="input-notes"
+          class="notes-textarea"
+          rows="8"
+          placeholder="寫下筆記內容或備忘…"
+          aria-label="筆記內容"
+        ></textarea>
+
+        <div class="notes-footer">
+          <span id="notes-status-text" class="muted-tag">離線儲存在本機</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast hidden" role="status"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

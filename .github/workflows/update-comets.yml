@@ -1,0 +1,37 @@
+name: Update IAU MPC Comet Catalog
+
+on:
+  schedule:
+    # Monthly on the 1st at 03:00 UTC (as requested: monthly or on-demand)
+    - cron: "0 3 1 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update-comets:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Fetch latest IAU MPC CometEls.txt
+        run: python3 scripts/fetch_mpc_comets.py
+
+      - name: Commit & push if comets.json changed
+        run: |
+          if git diff --quiet data/comets.json; then
+            echo "No comet catalog changes."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add data/comets.json
+          git commit -m "chore(data): monthly sync of IAU MPC observable comets"
+          git push

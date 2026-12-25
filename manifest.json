@@ -1,0 +1,26 @@
+{
+  "name": "LocalSkyMap · 本地光害星圖",
+  "short_name": "本地星圖",
+  "description": "專為 iPhone 設計嘅離線本地星圖：依當前位置、Bortle 光害等級、大氣消光與月光計算肉眼可見星空。",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#040711",
+  "theme_color": "#040711",
+  "lang": "zh-Hant",
+  "icons": [
+    {
+      "src": "./assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>LocalSkyMap Automated Unit Tests</title>
+  <style>
+    body { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; background: #0b1020; color: #e2e8f0; padding: 24px; }
+    .pass { color: #4ade80; }
+    .fail { color: #f87171; font-weight: 700; }
+    pre { background: #131b31; padding: 12px; border-radius: 8px; }
+  </style>
+</head>
+<body>
+  <h1>LocalSkyMap Automated Astronomy & Physics Unit Tests</h1>
+  <div id="summary">Running tests...</div>
+  <ul id="results"></ul>
+
+  <script type="module">
+    import {
+      altAzToRaDec,
+      dateToJD,
+      gmstDeg,
+      lstDeg,
+      raDecToAltAz,
+      computeSun,
+      computeMoon,
+      computePlanets,
+      bvToRgb,
+      angularSeparationDeg,
+      computeObject24hProfile,
+      findNextRiseTime,
+    } from "../js/astro.js";
+    import { findHostConstellation } from "../js/iau-chart.js";
+    import { buildSearchIndex, querySearchIndex } from "../js/search.js";
+    import {
+      airmassKastenYoung,
+      computeBinocularMetrics,
+      computeSkyState,
+      effectiveLimitingMag,
+      koschmiederDeltaKv,
+      milkyWayOpacity,
+      dsoVisibility,
+      starRenderAlpha,
+    } from "../js/visibility.js";
+    import {
+      computeLandmarkHorizontal,
+      computeLockCalibration,
+      HK_LANDMARKS,
+    } from "../js/landmarks.js";
+    import { estimateBortleOffline } from "../js/light-pollution.js";
+    import { latLonToWorldPx, worldPxToLatLon } from "../js/map-picker.js";
+    import { createLiveProjector } from "../js/renderer.js";
+    import { evaluateHourStargazing, isInHongKong } from "../js/weather.js";
+
+    const results = [];
+    function test(name, fn) {
+      try {
+        fn();
+        results.push({ name, ok: true });
+      } catch (err) {
+        results.push({ name, ok: false, error: err.message });
+      }
+    }
+    function assert(cond, msg) {
+      if (!cond) throw new Error(msg || "Assertion failed");
+    }
+    function assertNear(actual, expected, tol, label) {
+      if (Math.abs(actual - expected) > tol) {
+        throw new Error(`${label}: expected ${expected} ± ${tol}, got ${actual}`);
+      }
+    }
+
+    // 1. Julian Date & GMST at J2000.0
+    test("J2000.0 Julian Date & GMST", () => {
+      const j2000 = new Date("2000-01-01T12:00:00Z");
+      assertNear(dateToJD(j2000), 2451545.0, 1e-6, "JD at J2000");
+      assertNear(gmstDeg(j2000), 280.4606, 0.01, "GMST at J2000");
+    });
+
+    // 2. Polaris altitude equals observer latitude (Hong Kong ~22.3°N)
+    test("Polaris horizontal altitude ≈ observer latitude", () => {
+      const date = new Date("2026-12-23T14:00:00Z"); // 22:00 HKT
+      const lst = lstDeg(date, 114.17);
+      // Polaris J2000: RA 37.95°, Dec +89.26°
+      const hor = raDecToAltAz(37.95, 89.26, 22.3, lst, false);
+      assertNear(hor.alt, 22.3, 1.0, "Polaris Alt in HK");
+      assert(hor.az < 2 || hor.az > 358, `Polaris Az near North, got ${hor.az}`);
+    });
+
+    // 3. Sun Winter Solstice declination (~ -23.44° on Dec 21, 2026)
+    test("Sun ephemeris on Winter Solstice 2026-12-21", () => {
+      const solstice = new Date("2026-12-21T16:00:00Z");
+      const sun = computeSun(solstice, 22.3, 114.17);
+      assertNear(sun.dec, -23.44, 0.2, "Winter Solstice Sun Dec");
+      assertNear(sun.lonEcl, 270.0, 0.5, "Winter Solstice Ecliptic Lon");
+    });
+
+    // 4. Sun at local midnight in Hong Kong is deeply below horizon (astronomical night)
+    test("Sun below -18° at Hong Kong midnight", () => {
+      const hkMidnight = new Date("2026-12-23T16:00:00Z"); // 00:00 HKT
+      const sun = computeSun(hkMidnight, 22.3578, 114.3745);
+      assert(sun.trueAlt < -60, `Expected deep night Sun alt < -60°, got ${sun.trueAlt}`);
+    });
+
+    // 5. Moon & Planets valid computation
+    test("Moon & 5 Planets ephemerides produce finite positions & mags", () => {
+      const dt = new Date("2026-12-23T14:00:00Z");
+      const sun = computeSun(dt, 22.3578, 114.3745);
+      const moon = computeMoon(dt, 22.3578, 114.3745, sun);
+      assert(moon.illumination >= 0 && moon.illumination <= 1, "Moon illumination in [0,1]");
+      assert(moon.distKm > 350000 && moon.distKm < 415000, `Moon dist reasonable: ${moon.distKm}`);
+      const planets = computePlanets(dt, 22.3578, 114.3745, sun);
+      assert(planets.length === 5, "5 naked-eye planets");
+      for (const p of planets) {
+        assert(Number.isFinite(p.ra) && Number.isFinite(p.dec) && Number.isFinite(p.mag), `${p.id} finite`);
+      }
+    });
+
+    // 6. Kasten-Young airmass checks
+    test("Kasten-Young airmass at zenith, 30°, and horizon", () => {
+      assertNear(airmassKastenYoung(90), 1.0, 0.01, "Zenith airmass");
+      assertNear(airmassKastenYoung(30), 2.0, 0.02, "30° airmass");
+      assert(airmassKastenYoung(0) > 35 && airmassKastenYoung(0) < 42, "Horizon airmass ~38");
+    });
+
+    // 7. Bortle & physics limiting magnitude invariants
+    test("Bortle 1 vs Bortle 9 NELM, extinction, moonlight, and Milky Way opacity", () => {
+      const nightSun = { trueAlt: -45, alt: -45, az: 0 };
+      const newMoon = { alt: -20, az: 180, phaseAngle: 175, illumination: 0.01 };
+      const fullMoon = { alt: 60, az: 180, phaseAngle: 3, illumination: 0.99 };
+
+      const darkB1 = computeSkyState({ bortle: 1, sun: nightSun, moon: newMoon, realisticMode: true });
+      const cityB9 = computeSkyState({ bortle: 9, sun: nightSun, moon: newMoon, realisticMode: true });
+      const moonB2 = computeSkyState({ bortle: 2, sun: nightSun, moon: fullMoon, realisticMode: true });
+
+      assert(darkB1.zenithNelm > 7.5, `Bortle 1 zenith NELM > 7.5, got ${darkB1.zenithNelm}`);
+      assert(cityB9.zenithNelm < 4.1, `Bortle 9 zenith NELM < 4.1, got ${cityB9.zenithNelm}`);
+      assert(moonB2.zenithNelm < darkB1.zenithNelm - 1.0, "Full Moon degrades dark sky NELM");
+
+      // Low altitude extinction
+      const limZenith = effectiveLimitingMag(85, 0, darkB1);
+      const limLow = effectiveLimitingMag(5, 0, darkB1);
+      assert(limLow < limZenith - 1.0, "Horizon extinction reduces limiting mag by >1 mag");
+
+      // Pure Bortle mode ignores altitude extinction
+      const pureB4 = computeSkyState({ bortle: 4, sun: nightSun, moon: fullMoon, realisticMode: false });
+      assertNear(effectiveLimitingMag(5, 0, pureB4), effectiveLimitingMag(85, 0, pureB4), 1e-6, "Pure Bortle uniform");
+
+      // Milky Way visible at Bortle 1-3, invisible at Bortle 8-9
+      assert(milkyWayOpacity(darkB1) > 0.85, "Milky Way bright in Bortle 1");
+      assert(milkyWayOpacity(cityB9) === 0, "Milky Way invisible in Bortle 9");
+    });
+
+    // 8. Offline Light Pollution Estimator accuracy
+    test("Offline Bortle estimator for Hong Kong & Global landmarks", () => {
+      const tst = estimateBortleOffline(22.2988, 114.1722); // Tsim Sha Tsui
+      const eastDam = estimateBortleOffline(22.3578, 114.3745); // High Island East Dam
+      const atacama = estimateBortleOffline(-22.9576, -67.7876); // Atacama Desert
+      const tokyo = estimateBortleOffline(35.6812, 139.7671); // Tokyo
+
+      assert(tst.bortle >= 8.5, `TST should be Bortle 8.5-9, got ${tst.bortle}`);
+      assert(eastDam.bortle >= 3.8 && eastDam.bortle <= 4.6, `East Dam should be Bortle ~4.1, got ${eastDam.bortle}`);
+      assert(atacama.bortle <= 1.5, `Atacama should be Bortle ~1, got ${atacama.bortle}`);
+      assert(tokyo.bortle >= 8.5, `Tokyo should be Bortle 8.5-9, got ${tokyo.bortle}`);
+    });
+
+    // 9. AR Rectilinear & Live Stereographic round-trip projection/unprojection
+    test("AR pinhole & Live stereographic unproject(project(az, alt)) round-trip", () => {
+      for (const arCameraActive of [true, false]) {
+        const proj = createLiveProjector(393, 852, { liveAz: 180, liveAlt: 30, liveRoll: 0.15, liveFov: 64 }, arCameraActive);
+        const pt = proj.project(192.4, 41.2);
+        const back = proj.unproject(pt.x, pt.y);
+        assertNear(back.az, 192.4, 0.01, `AR=${arCameraActive} Az`);
+        assertNear(back.alt, 41.2, 0.01, `AR=${arCameraActive} Alt`);
+      }
+    });
+
+    // 10. Binoculars optics & AR landmark bearing calibration
+    test("Binocular optics & AR landmark bearing/lock calibration", () => {
+      const m10 = computeBinocularMetrics({ mag: 10, apertureMm: 50, tfovDeg: 6.5, bortle: 4 });
+      assert(m10.magGain > 3.2 && m10.exitPupilMm === 5, "10x50 metrics valid");
+      const peak = HK_LANDMARKS.find((l) => l.id === "hk-victoria");
+      const h = computeLandmarkHorizontal(22.2988, 114.1722, 10, peak);
+      assert(h.az > 215 && h.az < 240 && h.alt > 7, "TST->Victoria Peak bearing & alt valid");
+      const lock = computeLockCalibration({ rawAz: 355, rawAlt: 10, targetAz: 10, targetAlt: 8, calibrateAltitude: false });
+      assertNear(lock.azOffsetDeg, 15, 0.01, "Wrap-around lock");
+    });
+
+    // 11. Rise-time calculator
+    test("Rise-time calculator (circumpolar & never-rising)", () => {
+      const dt = new Date("2026-12-23T14:00:00Z");
+      assert(findNextRiseTime({ kind: "star", ra: 37.95, dec: 89.26 }, dt, 22.35, 114.37, 5).status === "circumpolar", "Polaris circumpolar");
+      assert(findNextRiseTime({ kind: "star", ra: 0, dec: -85 }, dt, 22.35, 114.37, 5).status === "never", "South pole never rises in HK");
+    });
+
+    // 12. 24-hour visibility profile
+    test("24h visibility profile computes transit, rise/set, arrows & bestWindow", () => {
+      const dt = new Date("2026-12-23T07:26:00Z");
+      const prof = computeObject24hProfile({ kind: "dso", id: "dso-M42", ra: 83.822, dec: -5.391 }, dt, 22.3578, 114.3745);
+      assert(prof.points.length === 97 && prof.hourlyArrows.length === 12, "97 points & 12 arrows");
+      assert(prof.bestWindow !== null && prof.transitAlt > 55, "M42 bestWindow & high transit");
+    });
+
+    // 13. Weather suitability scoring & opt-in cloud attenuation
+    test("Stargazing weather score & opt-in cloud attenuation", () => {
+      assert(isInHongKong(22.4119, 114.1233) && !isInHongKong(35.67, 139.65), "HK bounds check");
+      const good = evaluateHourStargazing({ cloudTotal: 5, cloudLow: 0, cloudMid: 5, cloudHigh: 0, visibilityKm: 30, rh: 55, tempC: 18, dewPointC: 9, precipProb: 0, windKmh: 10 });
+      const bad = evaluateHourStargazing({ cloudTotal: 95, cloudLow: 90, cloudMid: 40, cloudHigh: 0, visibilityKm: 5, rh: 95, tempC: 15, dewPointC: 14.5, precipProb: 70, windKmh: 40 });
+      assert(good.score >= 90 && bad.score <= 25 && bad.dewRisk, "Score separation & dew risk");
+      const sOff = computeSkyState({ bortle: 4, sun: { trueAlt: -30 }, moon: { alt: -30, az: 0, phaseAngle: 180, illumination: 0 }, includeWeatherEffect: false, weatherSnapshot: { eval: { effectiveCloudPct: 80 }, visibilityKm: 8 } });
+      const sOn = computeSkyState({ bortle: 4, sun: { trueAlt: -30 }, moon: { alt: -30, az: 0, phaseAngle: 180, illumination: 0 }, includeWeatherEffect: true, weatherSnapshot: { eval: { effectiveCloudPct: 80 }, cloudLow: 80, visibilityKm: 8 } });
+      assert(sOn.zenithNelm < sOff.zenithNelm - 2.5, "Opt-in cloud attenuation lowers NELM");
+      assert(koschmiederDeltaKv(30) === 0 && koschmiederDeltaKv(5) > koschmiederDeltaKv(10) * 2.2, "Koschmieder 1/V curve valid");
+    });
+
+    // 14. Web Mercator map picker projection round-trip
+    test("Map picker Web Mercator projection round-trip < 0.0001°", () => {
+      const p = latLonToWorldPx(22.3578, 114.3745, 11);
+      const b = worldPxToLatLon(p.x, p.y, 11);
+      assertNear(b.lat, 22.3578, 1e-4, "HK lat");
+      assertNear(b.lon, 114.3745, 1e-4, "HK lon");
+    });
+
+    // 9. Catalogs fetch & integrity check
+    const catalogTests = async () => {
+      const [stars, cons, mw, dsos] = await Promise.all([
+        fetch("../data/stars.json").then((r) => r.json()),
+        fetch("../data/constellations.json").then((r) => r.json()),
+        fetch("../data/milkyway.json").then((r) => r.json()),
+        fetch("../data/dsos.json").then((r) => r.json()),
+      ]);
+      test("Catalog integrity (stars, constellations, milkyway, dsos)", () => {
+        assert(stars.stars.length > 9000, `Expected >9000 stars, got ${stars.stars.length}`);
+        assert(stars.stars[0][3] < -1.0, "Brightest star Sirius mag < -1.0 sorted first");
+        assert(cons.length >= 88, `Expected >=88 constellations, got ${cons.length}`);
+        assert(mw.layers.length >= 1, "Milky way layers present");
+        assert(dsos.length >= 25, `Expected >=25 DSOs, got ${dsos.length}`);
+      });
+
+      const passed = results.filter((r) => r.ok).length;
+      const failed = results.length - passed;
+      document.getElementById("summary").innerHTML =
+        `<strong class="${failed === 0 ? "pass" : "fail"}">${passed}/${results.length} PASSED (${failed} FAILED)</strong>`;
+      document.getElementById("results").innerHTML = results
+        .map((r) => `<li class="${r.ok ? "pass" : "fail"}">${r.ok ? "PASS" : "FAIL"}: ${r.name}${r.error ? " — " + r.error : ""}</li>`)
+        .join("");
+      window.__TEST_RESULTS__ = { passed, failed, results };
+    };
+
+    catalogTests();
+  </script>
+</body>
+</html>
