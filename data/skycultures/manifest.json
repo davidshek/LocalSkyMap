@@ -1,0 +1,133 @@
+[
+  {
+    "id": "western",
+    "zh": "西方現代 IAU",
+    "en": "Western (IAU)",
+    "group": "現代與經典",
+    "desc": "國際天文學聯合會 88 個現代標準星座（預設內置）",
+    "defaultEnabled": true,
+    "builtin": true,
+    "count": 89,
+    "file": "./data/constellations.json"
+  },
+  {
+    "id": "chinese",
+    "zh": "中國傳統星官",
+    "en": "Chinese Traditional",
+    "group": "東亞與中華文化",
+    "desc": "三垣二十八宿（紫微／太微／天市垣 ＋ 青龍白虎朱雀玄武四象，Stellarium 開源數據）",
+    "defaultEnabled": true,
+    "count": 309,
+    "file": "./data/skycultures/chinese.json"
+  },
+  {
+    "id": "modern_rey",
+    "zh": "H.A. Rey 易認星座",
+    "en": "Western (H.A. Rey)",
+    "group": "現代與經典",
+    "desc": "著名觀星入門連線法，令 88 星座輪廓更直觀易認",
+    "defaultEnabled": false,
+    "count": 170,
+    "file": "./data/skycultures/modern_rey.json"
+  },
+  {
+    "id": "japanese",
+    "zh": "日本傳統星象",
+    "en": "Japanese",
+    "group": "東亞與中華文化",
+    "desc": "日本傳統和名星群（昴星、三つ星、南斗等）",
+    "defaultEnabled": false,
+    "count": 370,
+    "file": "./data/skycultures/japanese.json"
+  },
+  {
+    "id": "korean",
+    "zh": "朝鮮古星圖",
+    "en": "Korean",
+    "group": "東亞與中華文化",
+    "desc": "源自《天象列次分野之圖》嘅朝鮮半島傳統星官系統",
+    "defaultEnabled": false,
+    "count": 309,
+    "file": "./data/skycultures/korean.json"
+  },
+  {
+    "id": "tibetan",
+    "zh": "藏族星圖",
+    "en": "Tibetan",
+    "group": "東亞與中華文化",
+    "desc": "藏曆天文與青藏高原傳統星宿體系",
+    "defaultEnabled": false,
+    "count": 18,
+    "file": "./data/skycultures/tibetan.json"
+  },
+  {
+    "id": "mongolian",
+    "zh": "蒙古星圖",
+    "en": "Mongolian",
+    "group": "東亞與中華文化",
+    "desc": "蒙古草原傳統游牧星象與方向星群",
+    "defaultEnabled": false,
+    "count": 4,
+    "file": "./data/skycultures/mongolian.json"
+  },
+  {
+    "id": "arabic_al-sufi",
+    "zh": "阿拉伯傳統（蘇菲）",
+    "en": "Arabic (Al-Sufi)",
+    "group": "古文明與中東／南亞",
+    "desc": "十世紀天文學家蘇菲《恆星之書》經典阿拉伯星象",
+    "defaultEnabled": false,
+    "count": 51,
+    "file": "./data/skycultures/arabic_al-sufi.json"
+  },
+  {
+    "id": "greek_almagest",
+    "zh": "古希臘托勒密",
+    "en": "Greek (Almagest)",
+    "group": "古文明與中東／南亞",
+    "desc": "公元二世紀托勒密《天文學大成》經典 48 古星座",
+    "defaultEnabled": false,
+    "count": 49,
+    "file": "./data/skycultures/greek_almagest.json"
+  },
+  {
+    "id": "egyptian",
+    "zh": "古埃及星圖",
+    "en": "Egyptian",
+    "group": "古文明與中東／南亞",
+    "desc": "古埃及神廟天文與尼羅河曆法星群",
+    "defaultEnabled": false,
+    "count": 28,
+    "file": "./data/skycultures/egyptian.json"
+  },
+  {
+    "id": "indian_nakshatras",
+    "zh": "印度二十七宿",
+    "en": "Indian Nakshatras",
+    "group": "古文明與中東／南亞",
+    "desc": "印度傳統月宿（Nakshatras）與吠陀天文體系",
+    "defaultEnabled": false,
+    "count": 27,
+    "file": "./data/skycultures/indian_nakshatras.json"
+  },
+  {
+    "id": "norse",
+    "zh": "北歐神話",
+    "en": "Norse",
+    "group": "歐洲與大洋洲航海",
+    "desc": "維京與古北歐神話傳統星群",
+    "defaultEnabled": false,
+    "count": 6,
+    "file": "./data/skycultures/norse.json"
+  },
+  {
+    "id": "hawaiian_starlines",
+    "zh": "夏威夷航海星線",
+    "en": "Hawaiian Starlines",
+    "group": "歐洲與大洋洲航海",
+    "desc": "玻里尼西亞遠洋無羅盤導航用嘅四大航海星線",
+    "defaultEnabled": false,
+    "count": 13,
+    "file": "./data/skycultures/hawaiian_starlines.json"
+  }
+]
